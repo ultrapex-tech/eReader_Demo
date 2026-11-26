@@ -1,0 +1,1652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ultrapex Reader — Interactive Surgical &amp; Anatomical Atlas</title>
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            clinical: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              400: '#2dd4bf',
+              500: '#14b8a6',
+              600: '#0d9488',
+              800: '#115e59',
+              900: '#0f3741'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    .glass-panel { background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px); }
+    .viewport-grid {
+      background-color: #090d16;
+      background-image: radial-gradient(#1e293b 1px, transparent 1px);
+      background-size: 16px 16px;
+    }
+
+    /* Mobile 3-State Sheet (< 1024px): Min Bar | Short Captions | Tall Captions */
+    @media (max-width: 1023px) {
+      #image-viewport {
+        height: 62%;
+        transition: height 300ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #active-view[data-sheet="mini"] #image-viewport {
+        height: calc(100% - 54px);
+      }
+
+      #notes-drawer {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 30;
+        border-top-left-radius: 1.15rem;
+        border-top-right-radius: 1.15rem;
+        transition: height 300ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 250ms ease;
+      }
+      #notes-drawer.sheet-mini {
+        height: 54px;
+        box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.55);
+      }
+      #notes-drawer.sheet-short {
+        height: 38%;
+        box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.7);
+      }
+      #notes-drawer.sheet-tall {
+        height: 86%;
+        box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.9);
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-900 h-[100dvh] flex flex-col font-sans overflow-hidden text-slate-200">
+
+  <!-- Header -->
+  <header class="bg-clinical-900 text-white px-4 md:px-6 py-3 flex justify-between items-center shadow-md z-30 relative shrink-0">
+    <div class="flex items-center gap-3">
+      <button id="mobile-menu-btn" class="md:hidden p-1 hover:bg-clinical-800 rounded transition-colors" onclick="toggleSidebar()" aria-label="Open chapter index">
+        <i data-lucide="menu" class="w-6 h-6"></i>
+      </button>
+      <i data-lucide="book-open" class="w-7 h-7 text-clinical-100 hidden md:block"></i>
+      <div>
+        <h1 class="text-lg md:text-xl font-bold tracking-wide leading-tight">Ultrapex <span class="font-light text-clinical-100">Reader</span></h1>
+        <p class="text-[8px] md:text-[10px] font-medium uppercase tracking-widest text-slate-400">Interactive Anatomical &amp; Surgical Atlas</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 text-xs text-clinical-100/80 font-mono">
+      <span id="dataset-counter" class="hidden sm:inline bg-clinical-800/80 px-2.5 py-1 rounded-full border border-clinical-600/30">Loading...</span>
+    </div>
+  </header>
+
+  <div class="flex-1 flex overflow-hidden relative">
+    
+    <!-- Mobile Overlay -->
+    <div id="mobile-overlay" class="fixed inset-0 bg-slate-900/60 z-40 hidden md:hidden" onclick="toggleSidebar()"></div>
+
+    <!-- Sidebar: Chapter & Label Explorer -->
+    <aside id="sidebar" class="absolute inset-y-0 left-0 transform -translate-x-full md:relative md:translate-x-0 w-80 bg-slate-900 border-r border-slate-800 flex flex-col shadow-2xl z-50 transition-transform duration-300 ease-in-out h-full shrink-0">
+      
+      <div class="p-4 border-b border-slate-800 bg-slate-900 flex justify-between items-center">
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Chapter &amp; Label Index</h2>
+        <div class="flex items-center gap-2">
+          <button id="toggle-all-chapters-btn" type="button" onclick="toggleAllChapters()" class="text-[11px] font-medium text-clinical-400 hover:text-clinical-100 transition-colors">
+            Expand All
+          </button>
+          <button class="md:hidden text-slate-400 hover:text-slate-200" onclick="toggleSidebar()" aria-label="Close sidebar">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Search + Label Filter -->
+      <div class="p-3 border-b border-slate-800/80 space-y-2.5 bg-slate-900/95">
+        <div class="relative">
+          <i data-lucide="search" class="absolute left-3 top-2.5 w-4 h-4 text-slate-500"></i>
+          <input type="text" id="search-input" oninput="renderHierarchy()" placeholder="Search chapters, figures, captions..." class="w-full bg-slate-800 border border-slate-700 text-slate-200 placeholder-slate-500 rounded-lg py-2 pl-9 pr-3 text-sm focus:outline-none focus:border-clinical-600 focus:ring-1 transition-all">
+        </div>
+
+        <!-- Label Filter Chips -->
+        <div id="label-filter-section" class="hidden">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+              <i data-lucide="tag" class="w-3 h-3 text-clinical-400"></i> Filter by Label
+            </span>
+            <button id="clear-label-filter" onclick="setLabelFilter('')" class="text-[10px] text-clinical-400 hover:text-clinical-100 hidden">Reset</button>
+          </div>
+          <div id="label-filter-chips" class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <!-- Hierarchy List -->
+      <div id="hierarchy-list" class="flex-1 overflow-y-auto px-3 pb-3 pt-2 space-y-3">
+        <div class="text-center p-4 text-slate-400 text-sm flex flex-col items-center">
+          <i data-lucide="loader-2" class="w-6 h-6 animate-spin mb-2"></i>
+          Loading atlas data...
+        </div>
+      </div>
+
+      <!-- Public-Domain Attribution Footer -->
+      <div class="px-3 py-2 border-t border-slate-800/80 text-[10px] text-slate-500 bg-slate-950/60 shrink-0">
+        Demo plates: Public-domain illustrations from Gray's <em>Anatomy of the Human Body</em> (1918, Wikimedia Commons).
+      </div>
+
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 relative bg-slate-950 flex flex-col shadow-inner w-full overflow-hidden">
+      
+      <!-- Initial Blurred Loading Overlay -->
+      <div id="initial-loading-overlay" class="absolute inset-0 z-40 bg-slate-950/65 backdrop-blur-md flex flex-col items-center justify-center p-6 transition-all duration-500">
+        <div class="bg-slate-900/85 border border-clinical-600/30 rounded-2xl px-7 py-6 shadow-[0_0_40px_rgba(13,148,136,0.2)] flex flex-col items-center text-center max-w-xs">
+          <div class="relative mb-4">
+            <div class="absolute inset-0 rounded-full bg-clinical-500/25 blur-md animate-pulse"></div>
+            <div class="relative w-12 h-12 rounded-full bg-clinical-900/90 border border-clinical-500/40 flex items-center justify-center">
+              <i data-lucide="loader-2" class="w-6 h-6 text-clinical-400 animate-spin"></i>
+            </div>
+          </div>
+          <h3 class="text-sm font-semibold text-white tracking-wide">Loading Neuroanatomy Demo</h3>
+          <p id="initial-loading-subtext" class="text-xs text-slate-400 mt-1">Preparing chapters &amp; figure plates...</p>
+        </div>
+      </div>
+      
+      <!-- Top Info Bar -->
+      <div class="glass-panel border-b border-slate-800 px-4 md:px-6 py-2.5 md:py-3 shrink-0 flex justify-between items-start md:items-center flex-col md:flex-row gap-2 md:gap-3 z-20">
+        <div class="flex-1 min-w-0 w-full">
+          <div class="flex flex-wrap items-center gap-2 mb-0.5 md:mb-1">
+            <span class="bg-clinical-800 text-clinical-50 text-[11px] font-semibold tracking-wide px-2.5 py-0.5 rounded" id="header-chapter">Chapter</span>
+            <span class="text-slate-400 text-xs font-mono" id="header-page">Page 0000</span>
+            <span class="text-clinical-400 text-xs font-mono font-semibold" id="header-fig-badge"></span>
+          </div>
+          <h2 class="text-sm md:text-lg font-semibold text-white truncate" id="header-title">Select a figure from the index</h2>
+        </div>
+        
+        <!-- Panel Tabs -->
+        <div id="panel-tabs" class="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 max-w-full overflow-x-auto shrink-0 hidden"></div>
+      </div>
+
+      <!-- Empty State -->
+      <div id="empty-state" class="flex-1 flex flex-col items-center justify-center text-slate-500 p-6">
+        <i data-lucide="microscope" class="w-16 h-16 mb-4 opacity-50"></i>
+        <p class="text-sm">Select a chapter and figure from the sidebar to begin.</p>
+      </div>
+
+      <!-- Active Split-Pane View (Figure Viewport + 3-State Mobile Sheet) -->
+      <div id="active-view" data-sheet="short" class="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden hidden">
+        
+        <!-- Primary Figure Viewport -->
+        <div id="image-viewport" class="relative w-full shrink-0 lg:h-full lg:flex-1 viewport-grid overflow-hidden flex flex-col select-none group">
+          
+          <!-- Unobstructed Image Stage Wrapper -->
+          <div id="canvas-area" style="touch-action: pan-y;" class="relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center">
+            <div id="image-stage" class="w-full h-full flex items-center justify-center p-3 md:p-6 transition-transform duration-150 ease-out cursor-grab active:cursor-grabbing">
+              <img id="main-image" src="" alt="Figure Panel" draggable="false" referrerpolicy="no-referrer" class="w-full h-full object-contain rounded drop-shadow-[0_10px_25px_rgba(0,0,0,0.65)] transition-transform duration-200">
+            </div>
+          </div>
+
+          <!-- Dedicated Bottom Control Strip -->
+          <div class="shrink-0 z-20 px-4 pb-2.5 pt-1 flex items-center justify-center gap-2.5">
+            <!-- Zoom & Rotation Status Pill -->
+            <div id="transform-badge" class="w-24 shrink-0 h-10 md:h-11 bg-slate-900/95 backdrop-blur border border-slate-700/60 text-slate-300 font-mono tabular-nums text-[11px] rounded-xl pointer-events-none flex items-center justify-center gap-1.5 shadow-lg">
+              <span id="zoom-indicator" class="inline-block w-9 text-center">100%</span>
+              <span id="rotate-indicator" class="hidden text-clinical-400">· 0°</span>
+            </div>
+
+            <!-- Horizontal Toolbar -->
+            <div id="toolbar" class="h-10 md:h-11 bg-slate-900/95 backdrop-blur shadow-2xl rounded-xl border border-slate-700/50 flex items-center flex-row px-2 gap-1">
+              <button onclick="adjustZoom(0.25)" class="p-1.5 md:p-2 shrink-0 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all" title="Enlarge Figure (+25%)">
+                <i data-lucide="zoom-in" class="w-4 h-4 md:w-5 md:h-5"></i>
+              </button>
+              <button onclick="adjustZoom(-0.25)" class="p-1.5 md:p-2 shrink-0 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all" title="Shrink Figure (-25%)">
+                <i data-lucide="zoom-out" class="w-4 h-4 md:w-5 md:h-5"></i>
+              </button>
+              <button onclick="rotateImage()" class="p-1.5 md:p-2 shrink-0 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all" title="Rotate 90° Clockwise">
+                <i data-lucide="rotate-cw" class="w-4 h-4 md:w-5 md:h-5"></i>
+              </button>
+              <button onclick="resetTransform()" class="p-1.5 md:p-2 shrink-0 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all" title="Best-Fit Reset">
+                <i data-lucide="focus" class="w-4 h-4 md:w-5 md:h-5"></i>
+              </button>
+
+              <div class="bg-slate-700 mx-0.5 w-px h-5"></div>
+
+              <button onclick="focusLabelInput()" class="p-1.5 md:p-2 shrink-0 text-clinical-400 hover:text-white hover:bg-slate-800 rounded-lg transition-all" title="Add / Edit Labels">
+                <i data-lucide="tag" class="w-4 h-4 md:w-5 md:h-5"></i>
+              </button>
+              <button onclick="openLightbox()" class="p-1.5 md:p-2 shrink-0 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-all" title="Full-Screen Lightbox">
+                <i data-lucide="maximize-2" class="w-4 h-4 md:w-5 md:h-5"></i>
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Mobile Backdrop when Sheet is in Tall Mode -->
+        <div id="mobile-sheet-backdrop" onclick="setMobileSheetState('short')" class="fixed inset-0 bg-slate-950/65 backdrop-blur-[2px] z-20 hidden opacity-0 transition-opacity duration-300 lg:hidden"></div>
+
+        <!-- Right / Mobile Bottom Sheet: Organized Typography, AI Summary & Labels Drawer -->
+        <div id="notes-drawer" class="sheet-short w-full lg:w-[440px] xl:w-[500px] lg:h-full flex flex-col border-t lg:border-t-0 lg:border-l border-slate-700/80 lg:border-slate-800 bg-slate-950 overflow-hidden">
+          
+          <!-- Mobile Sheet Header with 3-State Switcher: Min | Short | Tall -->
+          <div id="mobile-sheet-handle" class="lg:hidden w-full shrink-0 bg-slate-900 border-b border-slate-800/90 px-3.5 pt-1.5 pb-2 flex flex-col items-center gap-1 select-none">
+            <button type="button" onclick="cycleMobileSheetState()" class="w-full flex justify-center py-0.5 cursor-pointer" aria-label="Cycle legend drawer height">
+              <div class="w-10 h-1 rounded-full bg-slate-600"></div>
+            </button>
+
+            <div class="w-full flex items-center justify-between gap-2">
+              <button type="button" onclick="cycleMobileSheetState()" class="min-w-0 flex-1 text-left flex items-center gap-1.5">
+                <i data-lucide="file-text" class="w-3.5 h-3.5 text-clinical-400 shrink-0"></i>
+                <span id="mobile-header-snippet" class="text-[11px] font-semibold text-slate-300 truncate">Figure Legend &amp; Notes</span>
+              </button>
+
+              <div class="inline-flex items-center bg-slate-950/90 p-0.5 rounded-lg border border-slate-800 shrink-0" role="group" aria-label="Caption drawer height">
+                <button type="button" id="sheet-btn-mini" onclick="setMobileSheetState('mini')" class="px-2 py-1 rounded-md text-[10px] font-semibold flex items-center gap-1 text-slate-400 hover:text-white transition-colors" title="Simplest bar">
+                  <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <rect x="1.5" y="1.5" width="9" height="9" rx="1.5" opacity="0.45"/>
+                    <line x1="2" y1="9" x2="10" y2="9" stroke-width="2"/>
+                  </svg>
+                  <span>Min</span>
+                </button>
+                <button type="button" id="sheet-btn-short" onclick="setMobileSheetState('short')" class="px-2 py-1 rounded-md text-[10px] font-semibold flex items-center gap-1 bg-clinical-600 text-white shadow-sm transition-colors" title="Short captions height">
+                  <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/>
+                    <rect x="2" y="6.5" width="8" height="3.5" fill="currentColor" stroke="none"/>
+                  </svg>
+                  <span>Short</span>
+                </button>
+                <button type="button" id="sheet-btn-tall" onclick="setMobileSheetState('tall')" class="px-2 py-1 rounded-md text-[10px] font-semibold flex items-center gap-1 text-slate-400 hover:text-white transition-colors" title="Tall captions view">
+                  <svg class="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3">
+                    <rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/>
+                    <rect x="2" y="3.2" width="8" height="6.8" fill="currentColor" stroke="none"/>
+                  </svg>
+                  <span>Tall</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mobile Tabs Bar -->
+          <div id="mobile-tabs-bar" class="flex lg:hidden shrink-0 border-b border-slate-800 bg-slate-900/95 z-10 w-full shadow-sm">
+            <button onclick="handleMobileTabClick('desc')" id="tab-btn-desc" class="flex-1 py-2 text-[11px] uppercase tracking-wider font-bold text-clinical-400 border-b-2 border-clinical-400 transition-colors">Description</button>
+            <button onclick="handleMobileTabClick('ai')" id="tab-btn-ai" class="flex-1 py-2 text-[11px] uppercase tracking-wider font-bold text-slate-500 border-b-2 border-transparent transition-colors">AI Notes</button>
+            <button onclick="handleMobileTabClick('labels')" id="tab-btn-labels" class="flex-1 py-2 text-[11px] uppercase tracking-wider font-bold text-slate-500 border-b-2 border-transparent transition-colors">Labels</button>
+          </div>
+
+          <!-- Scrollable Content Area -->
+          <div id="notes-scroll-body" class="flex lg:flex flex-1 overflow-y-auto p-4 md:p-6 flex-col gap-4">
+            
+            <!-- TAB 1: Custom Labels -->
+            <div id="tab-content-labels" class="hidden lg:block">
+              <div class="bg-slate-900 rounded-xl border border-slate-800 p-4 shadow-lg">
+                <div class="flex items-center justify-between mb-2.5">
+                  <h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                    <i data-lucide="tags" class="w-3.5 h-3.5 text-clinical-400"></i> Custom Labels
+                  </h3>
+                  <span id="label-save-status" class="text-[10px] font-mono text-slate-500">Click label to edit</span>
+                </div>
+                <div id="active-labels-list" class="flex flex-wrap gap-1.5 mb-3 min-h-[24px]"></div>
+                <div class="flex items-center gap-1.5">
+                  <input type="text" list="all-labels-datalist" id="new-label-input" onkeydown="if(event.key==='Enter'){event.preventDefault();saveLabelFromInput();}" placeholder="Add or edit label (e.g. ACA, High-Yield)..." class="flex-1 bg-slate-950 text-slate-200 placeholder-slate-500 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-clinical-600">
+                  <button id="save-label-btn" onclick="saveLabelFromInput()" class="bg-clinical-600 hover:bg-clinical-800 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors shrink-0">
+                    Add
+                  </button>
+                </div>
+                <datalist id="all-labels-datalist"></datalist>
+              </div>
+            </div>
+
+            <!-- TAB 2: AI Notes -->
+            <div id="tab-content-ai" class="hidden lg:block">
+              <div class="bg-slate-900 rounded-xl border border-clinical-800/60 p-4 shadow-lg">
+                <div class="flex items-center justify-between gap-2 mb-2.5">
+                  <h3 class="text-[11px] font-bold text-clinical-400 uppercase tracking-widest flex items-center gap-1.5">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> AI Structured Notes
+                  </h3>
+                  <button id="summarize-btn" onclick="generateAiSummary()" class="inline-flex items-center gap-1.5 bg-clinical-800 hover:bg-clinical-600 text-clinical-50 border border-clinical-600/40 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors">
+                    <i data-lucide="wand-2" class="w-3 h-3"></i>
+                    <span id="summarize-btn-text">Summarize Legend</span>
+                  </button>
+                </div>
+                <div id="meta-summary" class="text-[13px] text-slate-200 leading-6 space-y-2">
+                  <p class="text-xs text-slate-500 italic">Click "Summarize Legend" to convert this panel's caption &amp; shared legend into scannable anatomical bullet points.</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: Description -->
+            <div id="tab-content-desc" class="block lg:block space-y-4">
+              <!-- Panel Description -->
+              <div class="bg-slate-900 rounded-xl border border-slate-800 p-4 md:p-5 shadow-lg">
+                <h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
+                  <i data-lucide="file-text" class="w-3.5 h-3.5 text-clinical-400"></i> Panel Description
+                </h3>
+                <div id="meta-caption" class="text-sm text-slate-100 leading-7 space-y-2.5"></div>
+              </div>
+
+              <!-- Shared Figure Legend -->
+              <div id="meta-common-container" class="bg-clinical-900/25 rounded-xl border border-clinical-800/50 p-4 md:p-5 shadow-lg hidden">
+                <h3 class="text-[11px] font-bold text-clinical-400 uppercase tracking-widest mb-3 flex items-center gap-2">
+                  <i data-lucide="layers" class="w-3.5 h-3.5"></i> Shared Figure Legend
+                </h3>
+                <div id="meta-common" class="text-[13.5px] text-slate-300 leading-7 space-y-3"></div>
+              </div>
+
+              <!-- Abbreviations Glossary -->
+              <div id="meta-abbr-container" class="bg-slate-900/80 rounded-xl border border-slate-800 p-4 md:p-5 shadow-lg hidden">
+                <h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
+                  <i data-lucide="list" class="w-3.5 h-3.5 text-clinical-400"></i> Abbreviations Glossary
+                </h3>
+                <div id="meta-abbr" class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs"></div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Full-Screen Lightbox Modal -->
+  <div id="lightbox-modal" class="fixed inset-0 bg-slate-950/95 backdrop-blur-sm z-[100] hidden flex items-center justify-center transition-opacity opacity-0" onclick="closeLightbox()">
+    <button onclick="closeLightbox()" class="absolute top-6 right-6 text-slate-300 hover:text-white transition-colors z-10 bg-slate-800/80 p-2.5 rounded-full backdrop-blur border border-slate-700" aria-label="Close lightbox">
+      <i data-lucide="x" class="w-6 h-6"></i>
+    </button>
+    <img id="lightbox-img" src="" referrerpolicy="no-referrer" class="max-w-[95vw] max-h-[95vh] object-contain rounded-lg shadow-2xl" onclick="event.stopPropagation()">
+  </div>
+
+  <!-- Chapter Summary Modal -->
+  <div id="chapter-summary-modal" class="fixed inset-0 bg-slate-950/95 backdrop-blur-sm z-[100] hidden flex items-center justify-center transition-opacity opacity-0" onclick="closeChapterSummary()">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-4xl h-[90vh] rounded-2xl shadow-2xl flex flex-col m-4" onclick="event.stopPropagation()">
+        
+      <div class="flex items-center justify-between p-4 border-b border-slate-800 bg-slate-900/50 rounded-t-2xl shrink-0">
+        <h2 class="text-lg font-bold text-clinical-100 flex items-center gap-2">
+          <i data-lucide="book" class="w-5 h-5 text-clinical-400"></i>
+          <span id="chapter-summary-title">Chapter Summary</span>
+        </h2>
+        <button onclick="closeChapterSummary()" class="text-slate-400 hover:text-white p-1 rounded-lg transition-colors" aria-label="Close chapter summary">
+          <i data-lucide="x" class="w-6 h-6"></i>
+        </button>
+      </div>
+        
+      <div id="chapter-summary-content" class="p-6 overflow-y-auto flex-1 text-slate-200 text-sm leading-relaxed space-y-4">
+        <!-- Content loaded here -->
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Public-Domain Neuroanatomy Chapter Directory (Gray's Anatomy, 1918)
+    const CHAPTER_DIRECTORY = {
+      'Part 1 · Ch 01': { part: 'Part 1 · Cerebral Vasculature', title: 'Arterial Circle & Supratentorial Vessels' },
+      'Part 1 · Ch 02': { part: 'Part 1 · Cerebral Vasculature', title: 'Dural Venous Sinuses & Deep Veins' },
+      'Part 2 · Ch 01': { part: 'Part 2 · Cranial Base & Nerves', title: 'Cranial Base Foramina & Cavernous Sinus' },
+      'Part 3 · Ch 01': { part: 'Part 3 · Posterior Fossa', title: 'Brainstem, Cerebellum & Fourth Ventricle' }
+    };
+
+    // Verified Public-Domain Demo Dataset (Gray's Anatomy 1918 via Wikimedia Special:FilePath)
+    const DEMO_DATASET = [
+      {
+        chapter: 'Part 1 · Ch 01',
+        figureNum: '1.1',
+        panel: 'A',
+        page: 516,
+        mainTitle: 'Arterial Circle of Willis & Cerebral Territories',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray516.png?width=1200',
+        panelCaption: 'A, Inferior view of the base of the brain demonstrating the anastomotic arterial circle formed anteriorly by the ACA and AComA, and posteriorly by the PCA and PComA. The ICA divides at the medial end of the Sylvian fissure into the ACA and MCA.',
+        commonCaption: 'A and B, Microsurgical relationships of the basal cisterns, circle of Willis, and cortical vascular territories. Perforating branches arising from the PComA, A1 segment, and M1 segment enter the anterior and posterior perforated substances to supply deep diencephalic and basal ganglia structures.',
+        abbreviations: 'ACA, Anterior cerebral artery; AComA, Anterior communicating artery; BA, Basilar artery; ICA, Internal carotid artery; MCA, Middle cerebral artery; PCA, Posterior cerebral artery; PComA, Posterior communicating artery; SCA, Superior cerebellar artery',
+        labels: ['Circle of Willis', 'Supratentorial', 'High-Yield'],
+        summary: '- **Anterior Circulation:** The **ICA** bifurcates into the **ACA** (coursing anteromedially over the optic chiasm) and the **MCA** (entering the lateral sulcus).\n- **Anastomotic Ring:** The **AComA** bridges paired **A1** segments, while bilateral **PComA** trunks link the **ICA** to the **PCA**.\n- **Surgical Relevance:** Preserving small perforators from the **PComA** and **A1** is critical during aneurysm clipping to prevent thalamic or internal capsule infarction.'
+      },
+      {
+        chapter: 'Part 1 · Ch 01',
+        figureNum: '1.1',
+        panel: 'B',
+        page: 518,
+        mainTitle: 'Arterial Circle of Willis & Cerebral Territories',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray518.png?width=1200',
+        panelCaption: 'B, Medial surface of the cerebral hemisphere illustrating the cortical vascular territories: the ACA supplies the medial frontal and parietal lobes, the PCA supplies the occipital and inferior temporal lobes, and the MCA supplies the temporal pole.',
+        commonCaption: 'A and B, Microsurgical relationships of the basal cisterns, circle of Willis, and cortical vascular territories. Perforating branches arising from the PComA, A1 segment, and M1 segment enter the anterior and posterior perforated substances to supply deep diencephalic and basal ganglia structures.',
+        abbreviations: 'ACA, Anterior cerebral artery; AComA, Anterior communicating artery; BA, Basilar artery; ICA, Internal carotid artery; MCA, Middle cerebral artery; PCA, Posterior cerebral artery; PComA, Posterior communicating artery; SCA, Superior cerebellar artery',
+        labels: ['Cortical Territories', 'ACA Territory'],
+        summary: '- **ACA Distribution:** Perfuses the medial frontal and parietal cortex, including the paracentral lobule (lower extremity motor/sensory).\n- **PCA Distribution:** Perfuses the medial occipital lobe (calcarine cortex) and inferior temporal surface.'
+      },
+      {
+        chapter: 'Part 1 · Ch 02',
+        figureNum: '2.1',
+        panel: 'A',
+        page: 568,
+        mainTitle: 'Sagittal Dural Venous Sinuses & Falx Cerebri',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray568.png?width=1200',
+        panelCaption: 'A, Medial sagittal dissection showing the SSS coursing along the convex margin of the falx cerebri and the ISS running within its free inferior border to join the Great Cerebral Vein (vein of Galen) at the straight sinus.',
+        commonCaption: 'A and B, Venous drainage pathways of the dura mater and cranial base converging toward the torcular Herophili (confluence of sinuses) and internal jugular bulb.',
+        abbreviations: 'CS, Cavernous sinus; IJV, Internal jugular vein; ISS, Inferior sagittal sinus; SPS, Superior petrosal sinus; SS, Straight sinus; SSS, Superior sagittal sinus; TS, Transverse sinus',
+        labels: ['Venous Sinuses', 'Interhemispheric'],
+        summary: '- **Midline Drainage:** The **SSS** and **SS** converge posteriorly at the confluence of sinuses before draining laterally via the **TS**.\n- **Operative Corridor:** Bridging veins entering the middle third of the **SSS** restrict interhemispheric retraction.'
+      },
+      {
+        chapter: 'Part 1 · Ch 02',
+        figureNum: '2.1',
+        panel: 'B',
+        page: 569,
+        mainTitle: 'Sagittal Dural Venous Sinuses & Falx Cerebri',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray569.png?width=1200',
+        panelCaption: 'B, Superior view of the skull base sinuses illustrating the CS flanking the sella turcica, connected anteriorly and posteriorly by intercavernous sinuses and draining posteriorly via the SPS and inferior petrosal sinus.',
+        commonCaption: 'A and B, Venous drainage pathways of the dura mater and cranial base converging toward the torcular Herophili (confluence of sinuses) and internal jugular bulb.',
+        abbreviations: 'CS, Cavernous sinus; IJV, Internal jugular vein; ISS, Inferior sagittal sinus; SPS, Superior petrosal sinus; SS, Straight sinus; SSS, Superior sagittal sinus; TS, Transverse sinus',
+        labels: ['Cavernous Sinus', 'Skull Base'],
+        summary: '- **Sellar Venous Ring:** Paired **CS** compartments communicate across the midline around the pituitary fossa.\n- **Posterior Outflow:** The **SPS** runs along the petrous ridge to join the transverse-sigmoid junction.'
+      },
+      {
+        chapter: 'Part 2 · Ch 01',
+        figureNum: '3.1',
+        panel: '',
+        page: 193,
+        mainTitle: 'Internal Cranial Base Foramina & Nerves',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray193.png?width=1200',
+        panelCaption: 'Superior endocranial view of the anterior, middle, and posterior cranial fossae detailing the cribriform plate, optic canal, superior orbital fissure, foramen rotundum, foramen ovale, foramen spinosum, and internal acoustic meatus.',
+        commonCaption: '',
+        abbreviations: 'CN II, Optic nerve; CN III, Oculomotor nerve; CN V1, Ophthalmic nerve; CN V2, Maxillary nerve; CN V3, Mandibular nerve; CN VII, Facial nerve; CN VIII, Vestibulocochlear nerve; MMA, Middle meningeal artery',
+        labels: ['Cranial Base', 'Foramina', 'High-Yield'],
+        summary: '- **Middle Fossa Landmarks:** **CN V2** traverses foramen rotundum, **CN V3** exits foramen ovale, and the **MMA** enters via foramen spinosum.\n- **Posterior Fossa:** **CN VII** and **CN VIII** enter the internal acoustic meatus on the posterior petrous surface.'
+      },
+      {
+        chapter: 'Part 3 · Ch 01',
+        figureNum: '4.1',
+        panel: 'A',
+        page: 649,
+        mainTitle: 'Brainstem, Fourth Ventricle & Cerebellar Peduncles',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray649.png?width=1200',
+        panelCaption: 'A, Dorsal view of the rhomboid fossa (floor of the fourth ventricle) exposed after resection of the cerebellum, showing the facial colliculus, striae medullares, hypoglossal trigone, and vagal trigone.',
+        commonCaption: 'A and B, Microsurgical anatomy of the fourth ventricle, brainstem, and cerebellar peduncles.',
+        abbreviations: 'AICA, Anterior inferior cerebellar artery; ICP, Inferior cerebellar peduncle; MCP, Middle cerebellar peduncle; PICA, Posterior inferior cerebellar artery; SCP, Superior cerebellar peduncle',
+        labels: ['Fourth Ventricle', 'Brainstem', 'Posterior Fossa'],
+        summary: '- **Rhomboid Fossa:** Divided by the median sulcus; the facial colliculus marks the internal genu of the facial nerve looping over the abducens nucleus.\n- **Safe Entry Zones:** Midline and suprafacial triangles avoid injury to cranial nerve nuclei.'
+      },
+      {
+        chapter: 'Part 3 · Ch 01',
+        figureNum: '4.1',
+        panel: 'B',
+        page: 719,
+        mainTitle: 'Brainstem, Fourth Ventricle & Cerebellar Peduncles',
+        imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Gray719.png?width=1200',
+        panelCaption: 'B, Postero-lateral view of the hindbrain and midbrain highlighting the SCP, MCP, and ICP alongside the tectal plate, pineal region, and lateral lemniscus.',
+        commonCaption: 'A and B, Microsurgical anatomy of the fourth ventricle, brainstem, and cerebellar peduncles.',
+        abbreviations: 'AICA, Anterior inferior cerebellar artery; ICP, Inferior cerebellar peduncle; MCP, Middle cerebellar peduncle; PICA, Posterior inferior cerebellar artery; SCP, Superior cerebellar peduncle',
+        labels: ['Brainstem', 'Posterior Fossa'],
+        summary: '- **Cerebellar Peduncles:** The **SCP**, **MCP**, and **ICP** anchor the cerebellum to the midbrain, pons, and medulla.\n- **Surgical Landmarks:** The lateral mesencephalic sulcus separates the cerebral peduncle from the tegmentum.'
+      }
+    ];
+
+    function compareFigureNumbers(a, b) {
+      const partsA = String(a ?? '').trim().split('.');
+      const partsB = String(b ?? '').trim().split('.');
+      const maxLen = Math.max(partsA.length, partsB.length);
+
+      for (let i = 0; i < maxLen; i++) {
+        if (partsA[i] === undefined) return -1;
+        if (partsB[i] === undefined) return 1;
+
+        const numA = parseInt(partsA[i], 10);
+        const numB = parseInt(partsB[i], 10);
+
+        if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+          return numA - numB;
+        }
+
+        const cmp = partsA[i].localeCompare(partsB[i], undefined, { numeric: true, sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
+      }
+      return 0;
+    }
+
+    function getChapterMeta(rawChapter) {
+      const clean = String(rawChapter || '').trim();
+      const match = clean.match(/part[\s._-]*(\d+)[\s·._-]*ch(?:apter)?[\s._-]*(\d+)/i);
+      if (match) {
+        const normalizedCode = `Part ${match[1]} · Ch ${match[2].padStart(2, '0')}`;
+        const found = CHAPTER_DIRECTORY[normalizedCode];
+        if (found) {
+          return {
+            code: normalizedCode,
+            part: found.part,
+            title: found.title,
+            fullLabel: `${normalizedCode} — ${found.title}`
+          };
+        }
+        return { code: normalizedCode, part: `Part ${match[1]}`, title: '', fullLabel: normalizedCode };
+      }
+      const direct = CHAPTER_DIRECTORY[clean];
+      if (direct) {
+        return { code: clean, part: direct.part, title: direct.title, fullLabel: `${clean} — ${direct.title}` };
+      }
+      return { code: clean, part: '', title: '', fullLabel: clean };
+    }
+
+    let db = [];
+    let hierarchy = {};
+    let collapsedChapters = {};
+    let activeItem = null;
+    let selectedLabelFilter = '';
+    let editingLabelIndex = null;
+
+    // Mobile bottom sheet state: 'mini' | 'short' | 'tall'
+    let mobileSheetState = 'short';
+
+    // Viewport transform state
+    let zoomLevel = 1;
+    let rotationDeg = 0;
+    let panX = 0;
+    let panY = 0;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let isPanelTransitioning = false;
+
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      setupViewportInteractions();
+      setupMobileSheetGestures();
+      setMobileSheetState('short');
+      fetchData();
+    });
+
+    // --- Mobile 3-State Sheet Controls (Min Bar | Short Captions | Tall Captions) ---
+    function setMobileSheetState(newState) {
+      const validStates = ['mini', 'short', 'tall'];
+      mobileSheetState = validStates.includes(newState) ? newState : 'short';
+
+      const activeView = document.getElementById('active-view');
+      const drawer = document.getElementById('notes-drawer');
+      const backdrop = document.getElementById('mobile-sheet-backdrop');
+      const tabsBar = document.getElementById('mobile-tabs-bar');
+      const scrollBody = document.getElementById('notes-scroll-body');
+
+      if (!drawer) return;
+
+      if (activeView) activeView.setAttribute('data-sheet', mobileSheetState);
+      drawer.classList.remove('sheet-mini', 'sheet-short', 'sheet-tall');
+      drawer.classList.add(`sheet-${mobileSheetState}`);
+
+      validStates.forEach(mode => {
+        const btn = document.getElementById(`sheet-btn-${mode}`);
+        if (!btn) return;
+        if (mode === mobileSheetState) {
+          btn.classList.add('bg-clinical-600', 'text-white', 'shadow-sm');
+          btn.classList.remove('text-slate-400', 'hover:text-white');
+        } else {
+          btn.classList.remove('bg-clinical-600', 'text-white', 'shadow-sm');
+          btn.classList.add('text-slate-400', 'hover:text-white');
+        }
+      });
+
+      if (backdrop) {
+        if (mobileSheetState === 'tall') {
+          backdrop.classList.remove('hidden');
+          requestAnimationFrame(() => backdrop.classList.remove('opacity-0'));
+        } else {
+          backdrop.classList.add('opacity-0');
+          setTimeout(() => backdrop.classList.add('hidden'), 250);
+        }
+      }
+
+      const showContent = mobileSheetState !== 'mini';
+      if (tabsBar) {
+        tabsBar.classList.toggle('hidden', !showContent);
+        tabsBar.classList.toggle('flex', showContent);
+      }
+      if (scrollBody) {
+        scrollBody.classList.toggle('hidden', !showContent);
+        scrollBody.classList.toggle('flex', showContent);
+        scrollBody.classList.add('lg:flex');
+      }
+
+      updateMobileHeaderSnippet();
+
+      if (rotationDeg % 180 !== 0) {
+        setTimeout(() => applyViewportTransform(), 310);
+      }
+    }
+
+    function cycleMobileSheetState() {
+      if (mobileSheetState === 'mini') {
+        setMobileSheetState('short');
+      } else if (mobileSheetState === 'short') {
+        setMobileSheetState('tall');
+      } else {
+        setMobileSheetState('short');
+      }
+    }
+
+    function updateMobileHeaderSnippet() {
+      const snippetEl = document.getElementById('mobile-header-snippet');
+      if (!snippetEl) return;
+
+      if (mobileSheetState === 'mini' && activeItem) {
+        const cleanCaption = String(activeItem.panelCaption || activeItem.commonCaption || activeItem.mainTitle || 'Figure Legend & Notes')
+          .replace(/\s+/g, ' ')
+          .trim();
+        snippetEl.textContent = cleanCaption;
+      } else {
+        snippetEl.textContent = 'Figure Legend & Notes';
+      }
+    }
+
+    function handleMobileTabClick(tabId) {
+      switchTab(tabId);
+      if (window.innerWidth < 1024 && mobileSheetState === 'mini') {
+        setMobileSheetState('short');
+      }
+    }
+
+    function setupMobileSheetGestures() {
+      const handle = document.getElementById('mobile-sheet-handle');
+      if (!handle) return;
+
+      let startY = 0;
+
+      handle.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) {
+          startY = e.touches[0].clientY;
+        }
+      }, { passive: true });
+
+      handle.addEventListener('touchend', (e) => {
+        if (e.changedTouches.length !== 1) return;
+        const dy = e.changedTouches[0].clientY - startY;
+
+        if (Math.abs(dy) < 22) return;
+
+        if (dy < -25) {
+          if (mobileSheetState === 'mini') setMobileSheetState('short');
+          else if (mobileSheetState === 'short') setMobileSheetState('tall');
+        } else if (dy > 25) {
+          if (mobileSheetState === 'tall') setMobileSheetState('short');
+          else if (mobileSheetState === 'short') setMobileSheetState('mini');
+        }
+      }, { passive: true });
+
+      const desktopMediaQuery = window.matchMedia('(min-width: 1024px)');
+      const handleBreakpointChange = () => {
+        setMobileSheetState(mobileSheetState);
+      };
+      if (desktopMediaQuery.addEventListener) {
+        desktopMediaQuery.addEventListener('change', handleBreakpointChange);
+      } else {
+        window.addEventListener('resize', handleBreakpointChange);
+      }
+    }
+
+    function toggleSidebar() {
+      const sidebar = document.getElementById('sidebar');
+      const overlay = document.getElementById('mobile-overlay');
+      sidebar.classList.toggle('-translate-x-full');
+      overlay.classList.toggle('hidden');
+    }
+
+    function toggleChapterCollapse(ch) {
+      collapsedChapters[ch] = !collapsedChapters[ch];
+      renderHierarchy();
+    }
+
+    function toggleAllChapters() {
+      const chapters = Object.keys(hierarchy);
+      const anyExpanded = chapters.some(ch => !collapsedChapters[ch]);
+      chapters.forEach(ch => {
+        collapsedChapters[ch] = anyExpanded;
+      });
+      renderHierarchy();
+    }
+
+    function hideInitialLoader() {
+      const overlay = document.getElementById('initial-loading-overlay');
+      if (!overlay || overlay.classList.contains('hidden')) return;
+      overlay.classList.add('opacity-0', 'pointer-events-none');
+      setTimeout(() => overlay.classList.add('hidden'), 500);
+    }
+
+    async function fetchData() {
+      try {
+        const savedTags = JSON.parse(localStorage.getItem('ultrapex_demo_labels') || '{}');
+
+        db = DEMO_DATASET.map(item => {
+          const key = `${item.chapter}|${item.figureNum}|${item.panel}`;
+          return {
+            ...item,
+            labels: savedTags[key] ? savedTags[key] : [...item.labels]
+          };
+        });
+
+        buildHierarchy();
+        renderLabelFilterBar();
+        renderHierarchy();
+
+        const chCount = Object.keys(hierarchy).length;
+        document.getElementById('dataset-counter').textContent = `${chCount} Ch · ${db.length} Panels (Demo)`;
+
+        if (db.length > 0) {
+          const firstCh = Object.keys(hierarchy).sort()[0];
+          const firstFig = Object.keys(hierarchy[firstCh]).sort(compareFigureNumbers)[0];
+          const firstPanel = hierarchy[firstCh][firstFig][0];
+          selectPanel(firstPanel);
+
+          const mainImg = document.getElementById('main-image');
+          if (mainImg && !mainImg.complete) {
+            document.getElementById('initial-loading-subtext').textContent = 'Rendering first plate...';
+            await new Promise(resolve => {
+              mainImg.onload = resolve;
+              mainImg.onerror = resolve;
+              setTimeout(resolve, 1200);
+            });
+          }
+        }
+      } catch (err) {
+        document.getElementById('hierarchy-list').innerHTML =
+          `<div class="p-4 text-red-400 text-sm">Failed to load atlas data.<br><br>${escapeHtml(err.message)}</div>`;
+      } finally {
+        hideInitialLoader();
+      }
+    }
+
+    function buildHierarchy() {
+      hierarchy = {};
+      db.forEach(item => {
+        const ch = String(item.chapter).trim();
+        const fig = String(item.figureNum).trim();
+        const panel = String(item.panel ?? '').trim();
+
+        item.chapter = ch;
+        item.figureNum = fig;
+        item.panel = panel;
+        item.labels = Array.isArray(item.labels) ? item.labels : [];
+
+        // Collapse all chapters on initial load for compact chapter-only navigation
+        if (!hierarchy[ch]) {
+          hierarchy[ch] = {};
+          if (!(ch in collapsedChapters)) {
+            collapsedChapters[ch] = true;
+          }
+        }
+        if (!hierarchy[ch][fig]) hierarchy[ch][fig] = [];
+
+        const existingIdx = hierarchy[ch][fig].findIndex(p => p.panel === panel);
+        if (existingIdx !== -1) {
+          hierarchy[ch][fig][existingIdx] = item;
+        } else {
+          hierarchy[ch][fig].push(item);
+        }
+      });
+
+      Object.keys(hierarchy).forEach(ch => {
+        Object.keys(hierarchy[ch]).forEach(fig => {
+          hierarchy[ch][fig].sort((a, b) =>
+            String(a.panel ?? '').localeCompare(String(b.panel ?? ''), undefined, { numeric: true })
+          );
+        });
+      });
+    }
+
+    // --- Label Filtering & Management ---
+    function getAllLabelsWithCounts() {
+      const counts = {};
+      Object.values(hierarchy).forEach(figs => {
+        Object.values(figs).forEach(panels => {
+          const figLabels = new Set();
+          panels.forEach(p => (p.labels || []).forEach(l => figLabels.add(l)));
+          figLabels.forEach(l => {
+            counts[l] = (counts[l] || 0) + 1;
+          });
+        });
+      });
+      return counts;
+    }
+
+    function renderLabelFilterBar() {
+      const counts = getAllLabelsWithCounts();
+      const labels = Object.keys(counts).sort((a, b) => a.localeCompare(b));
+      const section = document.getElementById('label-filter-section');
+      const container = document.getElementById('label-filter-chips');
+      const datalist = document.getElementById('all-labels-datalist');
+      const resetBtn = document.getElementById('clear-label-filter');
+
+      datalist.innerHTML = labels.map(l => `<option value="${escapeHtml(l)}">`).join('');
+
+      if (labels.length === 0) {
+        section.classList.add('hidden');
+        return;
+      }
+
+      section.classList.remove('hidden');
+      resetBtn.classList.toggle('hidden', !selectedLabelFilter);
+
+      container.innerHTML = labels.map(label => {
+        const isSelected = selectedLabelFilter === label;
+        return `
+          <button onclick="setLabelFilter('${escapeJs(label)}')" class="text-[11px] px-2 py-0.5 rounded-full border transition-colors ${isSelected ? 'bg-clinical-600 text-white border-clinical-500 font-semibold' : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-clinical-600'}">
+            ${escapeHtml(label)} <span class="opacity-70">(${counts[label]})</span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function setLabelFilter(label) {
+      selectedLabelFilter = (selectedLabelFilter === label) ? '' : label;
+      renderLabelFilterBar();
+      renderHierarchy();
+    }
+
+    function renderActiveLabels() {
+      if (!activeItem) return;
+      const container = document.getElementById('active-labels-list');
+      const labels = activeItem.labels || [];
+
+      if (labels.length === 0) {
+        container.innerHTML = `<span class="text-xs text-slate-500 italic">No labels assigned yet.</span>`;
+        return;
+      }
+
+      container.innerHTML = labels.map((lbl, idx) => `
+        <span class="inline-flex items-center gap-1.5 bg-clinical-900/70 text-clinical-100 border border-clinical-600/40 text-xs px-2.5 py-1 rounded-full group">
+          <button type="button" onclick="startEditLabel(${idx})" class="hover:underline text-left" title="Click to edit label">${escapeHtml(lbl)}</button>
+          <button type="button" onclick="removeLabel(${idx})" class="text-clinical-400 hover:text-rose-400 transition-colors" title="Remove label">&times;</button>
+        </span>
+      `).join('');
+    }
+
+    function focusLabelInput() {
+      if (window.innerWidth < 1024) {
+        switchTab('labels');
+        setMobileSheetState('tall');
+      }
+      const input = document.getElementById('new-label-input');
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      input.focus();
+    }
+
+    function startEditLabel(idx) {
+      if (!activeItem) return;
+      editingLabelIndex = idx;
+      const input = document.getElementById('new-label-input');
+      const btn = document.getElementById('save-label-btn');
+      input.value = activeItem.labels[idx];
+      btn.textContent = 'Update';
+      input.focus();
+    }
+
+    async function saveLabelFromInput() {
+      if (!activeItem) return;
+      const input = document.getElementById('new-label-input');
+      const btn = document.getElementById('save-label-btn');
+      const rawVal = input.value.trim();
+      if (!rawVal) return;
+
+      const updatedLabels = [...(activeItem.labels || [])];
+
+      if (editingLabelIndex !== null) {
+        updatedLabels[editingLabelIndex] = rawVal;
+        editingLabelIndex = null;
+        btn.textContent = 'Add';
+      } else {
+        rawVal.split(',').map(s => s.trim()).filter(Boolean).forEach(tag => {
+          if (!updatedLabels.includes(tag)) updatedLabels.push(tag);
+        });
+      }
+
+      input.value = '';
+      await persistLabels(updatedLabels);
+    }
+
+    async function removeLabel(idx) {
+      if (!activeItem) return;
+      if (editingLabelIndex === idx) {
+        editingLabelIndex = null;
+        document.getElementById('new-label-input').value = '';
+        document.getElementById('save-label-btn').textContent = 'Add';
+      }
+      const updatedLabels = activeItem.labels.filter((_, i) => i !== idx);
+      await persistLabels(updatedLabels);
+    }
+
+    async function persistLabels(newLabels) {
+      const statusEl = document.getElementById('label-save-status');
+      activeItem.labels = newLabels;
+
+      const savedTags = JSON.parse(localStorage.getItem('ultrapex_demo_labels') || '{}');
+      const key = `${activeItem.chapter}|${activeItem.figureNum}|${activeItem.panel}`;
+      savedTags[key] = newLabels;
+      localStorage.setItem('ultrapex_demo_labels', JSON.stringify(savedTags));
+
+      renderActiveLabels();
+      renderLabelFilterBar();
+      renderHierarchy();
+
+      statusEl.textContent = 'Saved (Demo)';
+      statusEl.className = 'text-[10px] font-mono text-emerald-400';
+      setTimeout(() => {
+        statusEl.textContent = 'Click label to edit';
+        statusEl.className = 'text-[10px] font-mono text-slate-500';
+      }, 1800);
+    }
+
+    // --- Sidebar Index Rendering (Sticky Headers + Natural Numeric Figure Sorting) ---
+    function renderHierarchy() {
+      const container = document.getElementById('hierarchy-list');
+      container.innerHTML = '';
+
+      const query = (document.getElementById('search-input').value || '').toLowerCase();
+      let hasResults = false;
+
+      Object.keys(hierarchy).sort().forEach(ch => {
+        const meta = getChapterMeta(ch);
+        const chMatch = ch.toLowerCase().includes(query) ||
+          meta.title.toLowerCase().includes(query) ||
+          meta.part.toLowerCase().includes(query);
+
+        let chHtml = '';
+        let visibleFigCount = 0;
+
+        const sortedFigs = Object.keys(hierarchy[ch]).sort(compareFigureNumbers);
+
+        sortedFigs.forEach(fig => {
+          const panels = hierarchy[ch][fig];
+          const firstPanel = panels[0];
+
+          if (selectedLabelFilter) {
+            const hasLabel = panels.some(p => (p.labels || []).includes(selectedLabelFilter));
+            if (!hasLabel) return;
+          }
+
+          const titleMatch = (firstPanel.mainTitle || '').toLowerCase().includes(query);
+          const figMatch = fig.toLowerCase().includes(query);
+          const captionMatch = panels.some(p =>
+            (p.panelCaption || '').toLowerCase().includes(query) ||
+            (p.commonCaption || '').toLowerCase().includes(query) ||
+            (p.labels || []).some(l => l.toLowerCase().includes(query))
+          );
+
+          if (!query || chMatch || titleMatch || figMatch || captionMatch) {
+            visibleFigCount++;
+            hasResults = true;
+
+            const isActiveFig = activeItem && activeItem.chapter === ch && activeItem.figureNum === fig;
+            const figLabels = [...new Set(panels.flatMap(p => p.labels || []))];
+            const miniLabelsHtml = figLabels.length > 0
+              ? `<div class="flex flex-wrap gap-1 pl-6 mt-0.5">${figLabels.slice(0, 3).map(l => `<span class="text-[9px] bg-slate-800 text-clinical-400 px-1.5 py-0.2 rounded border border-slate-700">${escapeHtml(l)}</span>`).join('')}</div>`
+              : '';
+
+            chHtml += `
+              <div class="mb-1 cursor-pointer rounded-lg px-3 py-2 text-sm transition-colors flex flex-col gap-0.5 ${isActiveFig ? 'bg-clinical-900/60 border border-clinical-600/50' : 'hover:bg-slate-800/60 border border-transparent'}" onclick="selectFigure('${escapeJs(ch)}', '${escapeJs(fig)}')">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <i data-lucide="image" class="w-4 h-4 ${isActiveFig ? 'text-clinical-400' : 'text-slate-500'} shrink-0"></i>
+                    <span class="${isActiveFig ? 'text-white font-semibold' : 'text-slate-300'}">Figure ${escapeHtml(fig)}</span>
+                  </div>
+                  <span class="text-[10px] font-mono text-slate-500">${panels.length > 1 ? panels.length + 'p' : ''}</span>
+                </div>
+                ${firstPanel.mainTitle ? `<span class="text-[11px] text-slate-400 truncate pl-6">${DOMPurify.sanitize(firstPanel.mainTitle)}</span>` : ''}
+                ${miniLabelsHtml}
+              </div>
+            `;
+          }
+        });
+
+        if (visibleFigCount > 0) {
+          const isCollapsed = !query && !selectedLabelFilter && Boolean(collapsedChapters[ch]);
+          const chEl = document.createElement('div');
+          chEl.className = 'bg-slate-900/40 rounded-xl border border-slate-800/80';
+
+          chEl.innerHTML = `
+            <div class="sticky top-0 z-10 w-full px-3.5 py-3 bg-slate-900/95 backdrop-blur-md transition-colors flex items-center justify-between gap-2 shadow-sm ${isCollapsed ? 'rounded-xl' : 'rounded-t-xl border-b border-slate-800'}">
+              <button type="button" onclick="toggleChapterCollapse('${escapeJs(ch)}')" class="text-left min-w-0 flex-1 group">
+                <div class="text-[11px] font-mono font-semibold text-clinical-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>${escapeHtml(meta.code)}</span>
+                  <span class="text-slate-600">·</span>
+                  <span class="text-slate-400">${visibleFigCount} fig${visibleFigCount > 1 ? 's' : ''}</span>
+                </div>
+                ${meta.title ? `<div class="text-[15px] font-bold text-white leading-snug mt-0.5 group-hover:text-clinical-100 transition-colors">${escapeHtml(meta.title)}</div>` : ''}
+              </button>
+              
+              <div class="flex items-center gap-1 shrink-0">
+                <button onclick="generateChapterSummary('${escapeJs(ch)}', '${escapeJs(meta.title)}')" class="p-1.5 text-clinical-400 hover:text-white hover:bg-clinical-800 rounded-lg transition-colors" title="AI Chapter Overview">
+                  <i data-lucide="sparkles" class="w-4 h-4"></i>
+                </button>
+                <button type="button" onclick="toggleChapterCollapse('${escapeJs(ch)}')" class="p-1 text-slate-400 hover:text-white rounded">
+                  <i data-lucide="${isCollapsed ? 'chevron-right' : 'chevron-down'}" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+            <div class="${isCollapsed ? 'hidden' : 'p-2'}">
+              ${chHtml}
+            </div>
+          `;
+          container.appendChild(chEl);
+        }
+      });
+
+      if (!hasResults) {
+        container.innerHTML = '<div class="text-center p-4 text-slate-500 text-sm">No matching figures found.</div>';
+      }
+
+      const toggleAllBtn = document.getElementById('toggle-all-chapters-btn');
+      if (toggleAllBtn) {
+        const anyExpanded = Object.keys(hierarchy).some(ch => !collapsedChapters[ch]);
+        toggleAllBtn.textContent = anyExpanded ? 'Collapse All' : 'Expand All';
+      }
+
+      lucide.createIcons();
+    }
+
+    function selectFigure(chapter, figureNum) {
+      const panels = hierarchy[chapter][figureNum];
+      if (panels && panels.length > 0) {
+        const target = selectedLabelFilter
+          ? (panels.find(p => (p.labels || []).includes(selectedLabelFilter)) || panels[0])
+          : panels[0];
+        selectPanel(target);
+        renderHierarchy();
+      }
+    }
+
+    // --- Smart Anatomical Text & Abbreviation Formatter ---
+    function parseAbbreviationsMap(abbrText) {
+      const map = {};
+      if (!abbrText) return map;
+      String(abbrText).split(';').forEach(pair => {
+        const idx = pair.indexOf(',');
+        if (idx > 0) {
+          const key = pair.slice(0, idx).trim();
+          const val = pair.slice(idx + 1).trim();
+          if (key && val) map[key] = val;
+        }
+      });
+      return map;
+    }
+
+    function formatAnatomicalText(rawText, abbrMap) {
+      if (!rawText) return '';
+      const clean = String(rawText).replace(/\s+/g, ' ').trim();
+
+      const sentences = clean.split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+      const paragraphs = [];
+      let buffer = [];
+
+      sentences.forEach((sentence, idx) => {
+        const startsNewPanelCallout = /^(?:[A-Z](?:\s*(?:,|and|to|–|-)\s*[A-Z])*,)\s+/.test(sentence);
+        if (idx > 0 && (startsNewPanelCallout || buffer.length >= 3)) {
+          paragraphs.push(buffer.join(' '));
+          buffer = [sentence];
+        } else {
+          buffer.push(sentence);
+        }
+      });
+      if (buffer.length > 0) paragraphs.push(buffer.join(' '));
+
+      const abbrKeys = Object.keys(abbrMap)
+        .filter(k => k.length >= 3)
+        .sort((a, b) => b.length - a.length);
+
+      return paragraphs.map(p => {
+        let html = escapeHtml(p);
+
+        html = html.replace(
+          /^([A-Z](?:\s*(?:,|and|to|–|-)\s*[A-Z])*,?)(\s+)/,
+          '<span class="inline-block font-mono font-bold text-clinical-400 bg-clinical-900/70 border border-clinical-600/30 px-1.5 py-0.2 rounded text-xs mr-1">$1</span>$2'
+        );
+
+        html = html.replace(
+          /\b((?:A|M|P|C|S|V)[1-7]|CN\s*(?:I{1,3}|IV|V|VI{0,3}|IX|X|XI{1,2}|\d{1,2}))\b/g,
+          '<strong class="text-white font-semibold">$1</strong>'
+        );
+
+        abbrKeys.forEach(key => {
+          const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const regex = new RegExp(`(?<![\\w.])${escapedKey}(?![\\w])`, 'g');
+          const definition = escapeHtml(abbrMap[key]);
+          html = html.replace(
+            regex,
+            `<em class="not-italic font-medium text-clinical-100 border-b border-dotted border-clinical-400/70 cursor-help" title="${definition}">${escapeHtml(key)}</em>`
+          );
+        });
+
+        return `<p>${html}</p>`;
+      }).join('');
+    }
+
+    function formatSummaryMarkdown(mdText, abbrMap) {
+      if (!mdText) return '';
+      const abbrKeys = Object.keys(abbrMap).filter(k => k.length >= 3).sort((a, b) => b.length - a.length);
+
+      return mdText.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+        const isBullet = /^[-*•]\s+/.test(line);
+        let cleanLine = line.replace(/^[-*•]\s+/, '');
+        let html = escapeHtml(cleanLine);
+
+        html = html.replace(/\*\*(.+?)\*\*/g, '<strong class="text-clinical-100 font-semibold">$1</strong>');
+
+        html = html.replace(
+          /\b((?:A|M|P|C|S|V)[1-7]|CN\s*(?:I{1,3}|IV|V|VI{0,3}|IX|X|XI{1,2}|\d{1,2}))\b/g,
+          '<strong class="text-white font-semibold">$1</strong>'
+        );
+
+        abbrKeys.forEach(key => {
+          const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const regex = new RegExp(`(?<![\\w.])${escapedKey}(?![\\w])`, 'g');
+          html = html.replace(
+            regex,
+            `<em class="not-italic font-medium text-clinical-100 border-b border-dotted border-clinical-400/70 cursor-help" title="${escapeHtml(abbrMap[key])}">${escapeHtml(key)}</em>`
+          );
+        });
+
+        return isBullet
+          ? `<div class="flex items-start gap-2"><span class="text-clinical-400 mt-1">•</span><div class="flex-1">${html}</div></div>`
+          : `<p>${html}</p>`;
+      }).join('');
+    }
+
+    function renderSummaryCard(item, abbrMap) {
+      const container = document.getElementById('meta-summary');
+      const btnText = document.getElementById('summarize-btn-text');
+
+      if (item.summary) {
+        btnText.textContent = 'Regenerate';
+        container.innerHTML = formatSummaryMarkdown(item.summary, abbrMap);
+      } else {
+        btnText.textContent = 'Summarize Legend';
+        container.innerHTML = `<p class="text-xs text-slate-500 italic">Click "Summarize Legend" to convert this panel's caption &amp; shared legend into scannable anatomical bullet points.</p>`;
+      }
+    }
+
+    async function generateAiSummary() {
+      if (!activeItem) return;
+      const btn = document.getElementById('summarize-btn');
+      const btnText = document.getElementById('summarize-btn-text');
+      const container = document.getElementById('meta-summary');
+
+      btn.disabled = true;
+      btnText.textContent = 'Structuring...';
+      container.innerHTML = `<div class="flex items-center gap-2 text-xs text-clinical-400 py-1"><i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> Structuring anatomical relationships...</div>`;
+      lucide.createIcons();
+
+      await new Promise(r => setTimeout(r, 400));
+
+      if (!activeItem.summary) {
+        const sentences = String(activeItem.panelCaption || '')
+          .split(/(?<=[.!?])\s+/)
+          .filter(Boolean)
+          .slice(0, 3);
+        activeItem.summary = sentences.map(s => `- **Key Finding:** ${s}`).join('\n');
+      }
+
+      const abbrMap = parseAbbreviationsMap(activeItem.abbreviations);
+      renderSummaryCard(activeItem, abbrMap);
+      btn.disabled = false;
+    }
+
+    function selectPanel(item, options = {}) {
+      activeItem = item;
+      editingLabelIndex = null;
+      document.getElementById('new-label-input').value = '';
+      document.getElementById('save-label-btn').textContent = 'Add';
+
+      resetTransform(Boolean(options && options.isSlideTransition));
+
+      document.getElementById('empty-state').classList.add('hidden');
+      document.getElementById('active-view').classList.remove('hidden');
+
+      const chMeta = getChapterMeta(item.chapter);
+      document.getElementById('header-chapter').textContent = chMeta.fullLabel;
+      document.getElementById('header-page').textContent = `Page ${String(item.page).padStart(4, '0')}`;
+      document.getElementById('header-fig-badge').textContent = `FIG ${item.figureNum}${item.panel || ''}`;
+      document.getElementById('header-title').textContent = item.mainTitle || `Figure ${item.figureNum}`;
+
+      // Panel Tabs
+      const tabsContainer = document.getElementById('panel-tabs');
+      const siblings = hierarchy[item.chapter][item.figureNum];
+
+      if (siblings.length > 1) {
+        tabsContainer.classList.remove('hidden');
+        tabsContainer.innerHTML = siblings.map(sib => `
+          <button onclick="selectPanelByRef('${escapeJs(sib.chapter)}', '${escapeJs(sib.figureNum)}', '${escapeJs(sib.panel)}')" class="px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${sib.panel === item.panel ? 'bg-clinical-600 text-white shadow' : 'text-slate-400 hover:text-white hover:bg-slate-800'}">
+            ${escapeHtml(sib.panel || 'Main')}
+          </button>
+        `).join('');
+      } else {
+        tabsContainer.classList.add('hidden');
+      }
+
+      loadPanelImage(item);
+      preloadAdjacentPanels(item);
+      renderActiveLabels();
+
+      const abbrMap = parseAbbreviationsMap(item.abbreviations);
+      renderSummaryCard(item, abbrMap);
+      updateMobileHeaderSnippet();
+
+      const capEl = document.getElementById('meta-caption');
+      capEl.innerHTML = item.panelCaption
+        ? formatAnatomicalText(item.panelCaption, abbrMap)
+        : '<p class="text-slate-500 italic">No specific panel description provided.</p>';
+
+      const commonEl = document.getElementById('meta-common-container');
+      if (item.commonCaption) {
+        commonEl.classList.remove('hidden');
+        document.getElementById('meta-common').innerHTML = formatAnatomicalText(item.commonCaption, abbrMap);
+      } else {
+        commonEl.classList.add('hidden');
+      }
+
+      const abbrEl = document.getElementById('meta-abbr-container');
+      if (item.abbreviations) {
+        abbrEl.classList.remove('hidden');
+        const entries = String(item.abbreviations).split(';').map(s => s.trim()).filter(Boolean);
+        document.getElementById('meta-abbr').innerHTML = entries.map(entry => {
+          const commaIdx = entry.indexOf(',');
+          if (commaIdx > 0) {
+            const term = entry.slice(0, commaIdx).trim();
+            const def = entry.slice(commaIdx + 1).trim();
+            return `<div class="py-0.5 border-b border-slate-800/70"><span class="font-mono font-semibold text-clinical-400">${escapeHtml(term)}</span> <span class="text-slate-400">${escapeHtml(def)}</span></div>`;
+          }
+          return `<div class="py-0.5 text-slate-400">${escapeHtml(entry)}</div>`;
+        }).join('');
+      } else {
+        abbrEl.classList.add('hidden');
+      }
+
+      const scrollBody = document.getElementById('notes-scroll-body');
+      if (scrollBody) scrollBody.scrollTop = 0;
+
+      if (window.innerWidth < 768) {
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar.classList.contains('-translate-x-full')) {
+          toggleSidebar();
+        }
+      }
+    }
+
+    window.selectPanelByRef = function(ch, fig, panel) {
+      const item = hierarchy[ch][fig].find(p => p.panel === panel);
+      if (item) selectPanel(item);
+    };
+
+    // --- Interactive Image Zoom, Pan & Smart Rotation ---
+    function applyViewportTransform() {
+      const stage = document.getElementById('image-stage');
+      const img = document.getElementById('main-image');
+      const canvasArea = document.getElementById('canvas-area') || document.getElementById('image-viewport');
+
+      let rotationFitScale = 1;
+      if (rotationDeg % 180 !== 0 && canvasArea && img && img.naturalWidth && img.naturalHeight) {
+        const vw = canvasArea.clientWidth - 48;
+        const vh = canvasArea.clientHeight - 48;
+        const baseScale = Math.min(vw / img.naturalWidth, vh / img.naturalHeight);
+        const rotScale = Math.min(vw / img.naturalHeight, vh / img.naturalWidth);
+        if (baseScale > 0) rotationFitScale = rotScale / baseScale;
+      }
+
+      if (stage) stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
+      if (img) img.style.transform = `rotate(${rotationDeg}deg) scale(${rotationFitScale})`;
+
+      const zoomEl = document.getElementById('zoom-indicator');
+      if (zoomEl) zoomEl.textContent = `${Math.round(zoomLevel * 100)}%`;
+
+      const rotEl = document.getElementById('rotate-indicator');
+      if (rotEl) {
+        if (rotationDeg !== 0) {
+          rotEl.textContent = `· ${rotationDeg}°`;
+          rotEl.classList.remove('hidden');
+        } else {
+          rotEl.classList.add('hidden');
+        }
+      }
+    }
+
+    function adjustZoom(delta) {
+      zoomLevel = Math.min(4, Math.max(0.5, +(zoomLevel + delta).toFixed(2)));
+      if (zoomLevel <= 1) {
+        panX = 0;
+        panY = 0;
+      }
+      applyViewportTransform();
+    }
+
+    function rotateImage() {
+      rotationDeg = (rotationDeg + 90) % 360;
+      applyViewportTransform();
+    }
+
+    function resetTransform(skipStageStyle = false) {
+      zoomLevel = 1;
+      rotationDeg = 0;
+      panX = 0;
+      panY = 0;
+      if (!skipStageStyle) {
+        applyViewportTransform();
+      } else {
+        const img = document.getElementById('main-image');
+        const zoomEl = document.getElementById('zoom-indicator');
+        const rotEl = document.getElementById('rotate-indicator');
+        if (img) img.style.transform = 'rotate(0deg) scale(1)';
+        if (zoomEl) zoomEl.textContent = '100%';
+        if (rotEl) rotEl.classList.add('hidden');
+      }
+    }
+
+    function preloadAdjacentPanels(item) {
+      const siblings = hierarchy[item.chapter]?.[item.figureNum];
+      if (!siblings || siblings.length <= 1) return;
+
+      const idx = siblings.findIndex(p => p.panel === item.panel);
+      if (idx === -1) return;
+
+      const nextPanel = siblings[(idx + 1) % siblings.length];
+      const prevPanel = siblings[(idx - 1 + siblings.length) % siblings.length];
+
+      [nextPanel, prevPanel].forEach(sib => {
+        if (sib && sib.imageUrl) {
+          const preloader = new Image();
+          preloader.referrerPolicy = 'no-referrer';
+          preloader.src = sib.imageUrl;
+        }
+      });
+    }
+
+    function setupViewportInteractions() {
+      const canvasArea = document.getElementById('canvas-area');
+      const stage = document.getElementById('image-stage');
+
+      canvasArea.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.2 : -0.2;
+        adjustZoom(delta);
+      }, { passive: false });
+
+      canvasArea.addEventListener('dblclick', () => {
+        if (zoomLevel > 1) {
+          resetTransform();
+        } else {
+          zoomLevel = 2;
+          applyViewportTransform();
+        }
+      });
+
+      canvasArea.addEventListener('mousedown', (e) => {
+        if (zoomLevel <= 1) return;
+        isDragging = true;
+        stage.style.transition = 'none';
+        dragStartX = e.clientX - panX;
+        dragStartY = e.clientY - panY;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        panX = e.clientX - dragStartX;
+        panY = e.clientY - dragStartY;
+        applyViewportTransform();
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDragging = false;
+      });
+
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let touchStartTime = 0;
+      let swipeAxis = null;
+
+      canvasArea.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1 && !isPanelTransitioning) {
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+          touchStartTime = Date.now();
+          swipeAxis = null;
+        }
+      }, { passive: true });
+
+      canvasArea.addEventListener('touchmove', (e) => {
+        if (zoomLevel > 1 || e.touches.length !== 1 || isPanelTransitioning || !activeItem) return;
+
+        const dx = e.touches[0].clientX - touchStartX;
+        const dy = e.touches[0].clientY - touchStartY;
+
+        if (!swipeAxis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+          swipeAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        }
+
+        if (swipeAxis === 'x') {
+          e.preventDefault();
+          const siblings = hierarchy[activeItem.chapter]?.[activeItem.figureNum] || [];
+          const hasSiblings = siblings.length > 1;
+
+          const visualDx = hasSiblings ? dx : dx * 0.22;
+          const progress = Math.min(1, Math.abs(visualDx) / 320);
+
+          stage.style.transition = 'none';
+          stage.style.transform = `translate3d(${visualDx}px, 0, 0) scale(${1 - progress * 0.03})`;
+          stage.style.opacity = String(1 - progress * 0.35);
+        }
+      }, { passive: false });
+
+      canvasArea.addEventListener('touchend', (e) => {
+        if (swipeAxis !== 'x' || zoomLevel > 1 || isPanelTransitioning || !activeItem) {
+          swipeAxis = null;
+          return;
+        }
+
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const elapsed = Math.max(1, Date.now() - touchStartTime);
+        const velocity = Math.abs(dx) / elapsed;
+        const siblings = hierarchy[activeItem.chapter]?.[activeItem.figureNum] || [];
+        const hasSiblings = siblings.length > 1;
+
+        if (hasSiblings && (Math.abs(dx) > 55 || (Math.abs(dx) > 25 && velocity > 0.35))) {
+          navigatePanel(dx < 0 ? 1 : -1);
+        } else {
+          stage.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+          stage.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+          stage.style.opacity = '1';
+        }
+
+        swipeAxis = null;
+      }, { passive: true });
+
+      window.addEventListener('resize', () => {
+        if (rotationDeg % 180 !== 0) applyViewportTransform();
+      });
+    }
+
+    // --- Keyboard Navigation ---
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+        closeChapterSummary();
+        if (window.innerWidth < 1024 && mobileSheetState === 'tall') {
+          setMobileSheetState('short');
+        }
+        return;
+      }
+
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) {
+        return;
+      }
+
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigatePanel(1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        navigatePanel(-1);
+      }
+    });
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function escapeJs(str) {
+      return String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    // Lightbox
+    const modal = document.getElementById('lightbox-modal');
+    function openLightbox() {
+      modal.classList.remove('hidden');
+      setTimeout(() => modal.classList.remove('opacity-0'), 10);
+    }
+    function closeLightbox() {
+      modal.classList.add('opacity-0');
+      setTimeout(() => modal.classList.add('hidden'), 300);
+    }
+
+    function closeChapterSummary() {
+      const summaryModal = document.getElementById('chapter-summary-modal');
+      summaryModal.classList.add('opacity-0');
+      setTimeout(() => summaryModal.classList.add('hidden'), 300);
+    }
+
+    async function generateChapterSummary(chapterId, chapterTitle) {
+      const summaryModal = document.getElementById('chapter-summary-modal');
+      const contentDiv = document.getElementById('chapter-summary-content');
+      const titleSpan = document.getElementById('chapter-summary-title');
+
+      const fullTitle = chapterTitle ? `${chapterId} — ${chapterTitle}` : chapterId;
+      titleSpan.textContent = fullTitle;
+
+      const chapterPanels = db.filter(d => d.chapter === chapterId);
+      const overviewBullets = chapterPanels.map(p =>
+        `- **Figure ${p.figureNum}${p.panel || ''} (${p.mainTitle}):** ${p.panelCaption}`
+      ).join('\n');
+
+      contentDiv.innerHTML = formatSummaryMarkdown(
+        `**Chapter Plate Synthesis (${chapterPanels.length} Panels)**\n\n${overviewBullets}`,
+        {}
+      );
+
+      summaryModal.classList.remove('hidden');
+      setTimeout(() => summaryModal.classList.remove('opacity-0'), 10);
+      lucide.createIcons();
+    }
+
+    function buildFallbackSvg(item) {
+      const title = escapeHtml(item.mainTitle || `Figure ${item.figureNum}`);
+      const fig = escapeHtml(`FIG ${item.figureNum}${item.panel || ''}`);
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="900" height="650" viewBox="0 0 900 650">
+          <rect width="900" height="650" rx="16" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+          <circle cx="450" cy="300" r="145" fill="none" stroke="#0d9488" stroke-width="2.5" stroke-dasharray="6 6"/>
+          <circle cx="450" cy="300" r="85" fill="rgba(13,148,136,0.12)" stroke="#2dd4bf" stroke-width="2"/>
+          <line x1="305" y1="300" x2="595" y2="300" stroke="#334155" stroke-width="1.5"/>
+          <line x1="450" y1="155" x2="450" y2="445" stroke="#334155" stroke-width="1.5"/>
+          <text x="450" y="95" fill="#2dd4bf" font-family="monospace" font-size="18" font-weight="bold" text-anchor="middle">${fig}</text>
+          <text x="450" y="515" fill="#f8fafc" font-family="sans-serif" font-size="20" font-weight="600" text-anchor="middle">${title}</text>
+          <text x="450" y="548" fill="#94a3b8" font-family="sans-serif" font-size="14" text-anchor="middle">Interactive Plate Preview (Offline / Network Restricted Mode)</text>
+        </svg>`;
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    }
+
+    function loadPanelImage(item) {
+      const mainImg = document.getElementById('main-image');
+      const lightboxImg = document.getElementById('lightbox-img');
+
+      mainImg.onerror = () => {
+        const fallback = buildFallbackSvg(item);
+        mainImg.onerror = null;
+        mainImg.src = fallback;
+        lightboxImg.src = fallback;
+      };
+
+      mainImg.src = item.imageUrl;
+      lightboxImg.src = item.imageUrl;
+    }
+
+    // --- Navigation & Tab Logic ---
+    function switchTab(tabId) {
+      const tabs = ['desc', 'ai', 'labels'];
+      tabs.forEach(id => {
+        const btn = document.getElementById(`tab-btn-${id}`);
+        const content = document.getElementById(`tab-content-${id}`);
+        
+        if (id === tabId) {
+          btn.classList.add('text-clinical-400', 'border-clinical-400');
+          btn.classList.remove('text-slate-500', 'border-transparent');
+          content.classList.remove('hidden');
+          content.classList.add('block');
+        } else {
+          btn.classList.remove('text-clinical-400', 'border-clinical-400');
+          btn.classList.add('text-slate-500', 'border-transparent');
+          content.classList.add('hidden');
+          content.classList.remove('block');
+        }
+      });
+    }
+
+    function navigatePanel(direction) {
+      if (!activeItem || isPanelTransitioning) return;
+
+      const siblings = hierarchy[activeItem.chapter]?.[activeItem.figureNum];
+      if (!siblings || siblings.length <= 1) return;
+
+      const currentIndex = siblings.findIndex(p => p.panel === activeItem.panel);
+      if (currentIndex === -1) return;
+
+      let nextIndex = currentIndex + direction;
+      if (nextIndex < 0) nextIndex = siblings.length - 1;
+      if (nextIndex >= siblings.length) nextIndex = 0;
+
+      const stage = document.getElementById('image-stage');
+      isPanelTransitioning = true;
+
+      const exitX = direction > 0 ? -36 : 36;
+      stage.style.transition = 'transform 165ms cubic-bezier(0.4, 0, 1, 1), opacity 145ms ease';
+      stage.style.transform = `translate3d(${exitX}%, 0, 0) scale(0.97)`;
+      stage.style.opacity = '0';
+
+      setTimeout(() => {
+        selectPanel(siblings[nextIndex], { isSlideTransition: true });
+
+        const enterX = direction > 0 ? 36 : -36;
+        stage.style.transition = 'none';
+        stage.style.transform = `translate3d(${enterX}%, 0, 0) scale(0.97)`;
+        stage.style.opacity = '0';
+
+        void stage.offsetWidth;
+
+        stage.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease';
+        stage.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+        stage.style.opacity = '1';
+
+        setTimeout(() => {
+          stage.style.transition = '';
+          isPanelTransitioning = false;
+        }, 265);
+      }, 160);
+    }
+  </script>
+</body>
+</html>
